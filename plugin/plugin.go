@@ -18,7 +18,7 @@ const (
 )
 
 // Version is the plugin version.
-var Version = "v0.24.0"
+var Version = "v0.24.1"
 
 // DBPlugin – interface for DB access plugins.
 // Methods that take ctx may return an updated context map. A nil returned ctx

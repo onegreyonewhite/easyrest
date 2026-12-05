@@ -17,7 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	easyrest "github.com/onegreyonewhite/easyrest/plugin"
-	pgxmock "github.com/pashagolub/pgxmock/v4"
+	pgxmock "github.com/pashagolub/pgxmock/v6"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -269,6 +269,44 @@ func TestTableGet_EstimatedCountAtMax(t *testing.T) {
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("unmet expectations: %v", err)
 	}
+}
+
+func TestProcessRowsCapacity(t *testing.T) {
+	p := &pgPlugin{}
+	loc := time.UTC
+
+	queryProcessRows := func(t *testing.T, limit, rowCount int) []map[string]any {
+		t.Helper()
+		mock, err := pgxmock.NewPool()
+		require.NoError(t, err)
+		t.Cleanup(func() { mock.Close() })
+		mockRows := pgxmock.NewRows([]string{"id"})
+		for i := 0; i < rowCount; i++ {
+			mockRows.AddRow(i + 1)
+		}
+		mock.ExpectQuery("SELECT 1").WillReturnRows(mockRows)
+		pgRows, err := mock.Query(context.Background(), "SELECT 1")
+		require.NoError(t, err)
+		t.Cleanup(func() { pgRows.Close() })
+		results, err := p.processRows(pgRows, loc, limit)
+		require.NoError(t, err)
+		return results
+	}
+
+	t.Run("limit_zero_two_rows", func(t *testing.T) {
+		results := queryProcessRows(t, 0, 2)
+		require.Len(t, results, 2)
+		require.Equal(t, 1000, cap(results))
+	})
+	t.Run("limit_two_two_rows", func(t *testing.T) {
+		results := queryProcessRows(t, 2, 2)
+		require.Len(t, results, 2)
+		require.Equal(t, 2, cap(results))
+	})
+	t.Run("limit_two_five_rows", func(t *testing.T) {
+		results := queryProcessRows(t, 2, 5)
+		require.Len(t, results, 5)
+	})
 }
 
 func TestTableGet(t *testing.T) {

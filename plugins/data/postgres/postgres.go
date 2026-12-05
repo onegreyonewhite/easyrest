@@ -231,7 +231,7 @@ func (p *pgPlugin) RawQuery(ctx context.Context, query string) ([]map[string]any
 		return nil, err
 	}
 	defer rows.Close()
-	return p.processRows(rows, time.UTC)
+	return p.processRows(rows, time.UTC, 0)
 }
 
 // Close shuts down the database pool and clears cached timezones.
@@ -383,15 +383,22 @@ func runContextRoutine(ctx context.Context, tx pgx.Tx, pluginCtx map[string]any,
 	return nil
 }
 
-// processRows processes query results in batches
-func (p *pgPlugin) processRows(rows pgx.Rows, loc *time.Location) ([]map[string]any, error) {
+const defaultRowCapacity = 1000
+
+// processRows scans every row from rows into maps. limit is a capacity hint only;
+// limit <= 0 uses defaultRowCapacity.
+func (p *pgPlugin) processRows(rows pgx.Rows, loc *time.Location, limit int) ([]map[string]any, error) {
 	cols := rows.FieldDescriptions()
 	numCols := len(cols)
 	colNames := make([]string, numCols)
 	for i, col := range cols {
 		colNames[i] = string(col.Name)
 	}
-	results := make([]map[string]any, 0, 1000)
+	capHint := defaultRowCapacity
+	if limit > 0 {
+		capHint = limit
+	}
+	results := make([]map[string]any, 0, capHint)
 	for rows.Next() {
 		values, err := rows.Values()
 		if err != nil {
@@ -618,7 +625,7 @@ func (p *pgPlugin) TableGet(userID, table string, selectFields []string, where m
 			return qerr
 		}
 		defer rows.Close()
-		results, qerr = p.processRows(rows, loc)
+		results, qerr = p.processRows(rows, loc, limit)
 		return qerr
 	})
 	if err != nil {
@@ -956,7 +963,7 @@ func (p *pgPlugin) CallFunction(userID, funcName string, data map[string]any, ct
 			return fmt.Errorf("failed to execute function query: %w", qerr)
 		}
 		defer rows.Close()
-		results, qerr = p.processRows(rows, loc)
+		results, qerr = p.processRows(rows, loc, 0)
 		if qerr != nil {
 			return fmt.Errorf("failed to process function results: %w", qerr)
 		}
@@ -1512,7 +1519,7 @@ func (p *pgQueryPlugin) QueryCall(query string, ctx map[string]any) ([]map[strin
 	}
 	defer rows.Close()
 
-	results, err := p.dbPluginPointer.processRows(rows, loc)
+	results, err := p.dbPluginPointer.processRows(rows, loc, 0)
 	if err != nil {
 		return nil, err
 	}

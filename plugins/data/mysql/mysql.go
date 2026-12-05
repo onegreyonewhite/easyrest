@@ -288,19 +288,26 @@ func looksLikeJSON(b []byte) bool {
 	return c == '{' || c == '[' || c == '"' || c == 't' || c == 'f' || c == 'n' || c == '-' || (c >= '0' && c <= '9')
 }
 
+const defaultScanCapacity = 100
+
 func scanRows(r rowScanner) ([]map[string]any, error) {
-	return scanRowsText(r, nil)
+	return scanRowsText(r, nil, 0)
 }
 
 // scanRowsText is scanRows, but columns in textCols stay strings.
 // ->> extracts must not be decoded just because the text looks like JSON.
-func scanRowsText(r rowScanner, textCols map[string]struct{}) ([]map[string]any, error) {
+// limit is a capacity hint only; limit <= 0 uses defaultScanCapacity.
+func scanRowsText(r rowScanner, textCols map[string]struct{}, limit int) ([]map[string]any, error) {
 	cols, err := r.Columns()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get columns: %w", err)
 	}
 	numCols := len(cols)
-	results := make([]map[string]any, 0, 100) // Pre-allocate memory for results
+	capHint := defaultScanCapacity
+	if limit > 0 {
+		capHint = limit
+	}
+	results := make([]map[string]any, 0, capHint)
 	columns := make([]any, numCols)
 	pointers := make([]any, numCols)
 	for i := range columns {
@@ -1125,7 +1132,7 @@ func (m *mysqlPlugin) TableGet(userID, table string, selectFields []string, wher
 		return nil, nil, fmt.Errorf("failed to execute query: %w", err)
 	}
 	defer rows.Close()
-	result, err := scanRowsText(rows, textCols)
+	result, err := scanRowsText(rows, textCols, limit)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1162,13 +1169,14 @@ func (m *mysqlPlugin) TableCreate(userID, table string, data []map[string]any, c
 		}
 	}
 	res, outCtx, err := m.handleTransaction(ctx, func(tx *sql.Tx) (any, error) {
-		var results []map[string]any
+		results := make([]map[string]any, 0, len(data))
 		queryCtx := context.Background()
 		for _, row := range data {
-			var cols []string
-			var placeholders []string
-			var args []any
-			var keys []string
+			n := len(row)
+			keys := make([]string, 0, n)
+			cols := make([]string, 0, n)
+			placeholders := make([]string, 0, n)
+			args := make([]any, 0, n)
 			for k := range row {
 				keys = append(keys, k)
 			}

@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	easyrest "github.com/onegreyonewhite/easyrest/plugin"
-	pgxmock "github.com/pashagolub/pgxmock/v4"
+	pgxmock "github.com/pashagolub/pgxmock/v6"
 )
 
 func TestSharedTx_TwoUpdatesOneCommit(t *testing.T) {

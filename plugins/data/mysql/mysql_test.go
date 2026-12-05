@@ -244,6 +244,51 @@ func TestScanRows(t *testing.T) {
 	}
 }
 
+func TestScanRowsCapacity(t *testing.T) {
+	cols := []string{"id"}
+	scan := func(limit, rowCount int) ([]map[string]any, error) {
+		data := make([][]any, rowCount)
+		for i := range data {
+			data[i] = []any{i + 1}
+		}
+		return scanRowsText(newFakeRows(cols, data), nil, limit)
+	}
+
+	t.Run("limit_zero_two_rows", func(t *testing.T) {
+		res, err := scan(0, 2)
+		if err != nil {
+			t.Fatalf("scanRowsText error: %v", err)
+		}
+		if len(res) != 2 {
+			t.Fatalf("expected len 2, got %d", len(res))
+		}
+		if cap(res) != 100 {
+			t.Fatalf("expected cap 100, got %d", cap(res))
+		}
+	})
+	t.Run("limit_two_two_rows", func(t *testing.T) {
+		res, err := scan(2, 2)
+		if err != nil {
+			t.Fatalf("scanRowsText error: %v", err)
+		}
+		if len(res) != 2 {
+			t.Fatalf("expected len 2, got %d", len(res))
+		}
+		if cap(res) != 2 {
+			t.Fatalf("expected cap 2, got %d", cap(res))
+		}
+	})
+	t.Run("limit_two_five_rows", func(t *testing.T) {
+		res, err := scan(2, 5)
+		if err != nil {
+			t.Fatalf("scanRowsText error: %v", err)
+		}
+		if len(res) != 5 {
+			t.Fatalf("expected len 5, got %d", len(res))
+		}
+	})
+}
+
 func TestLoadRoutinesSuccess(t *testing.T) {
 	plugin, mock := newTestPlugin(t)
 	defer plugin.db.Close()
@@ -570,6 +615,44 @@ func TestTableCreateWithContext(t *testing.T) {
 	}
 	if len(res) != 1 {
 		t.Errorf("expected 1 row, got %d", len(res))
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet expectations: %v", err)
+	}
+}
+
+func TestTableCreateCapacity(t *testing.T) {
+	plugin, mock := newTestPlugin(t)
+	defer plugin.db.Close()
+
+	data := []map[string]any{
+		{"id": 1, "name": "a"},
+		{"id": 2, "name": "b"},
+	}
+
+	mock.ExpectBegin()
+	expQ := "INSERT INTO users (id, name) VALUES (?, ?)"
+	mock.ExpectExec(regexp.QuoteMeta(expQ)).
+		WithArgs(1, "a").
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectExec(regexp.QuoteMeta(expQ)).
+		WithArgs(2, "b").
+		WillReturnResult(sqlmock.NewResult(2, 1))
+	mock.ExpectQuery(regexp.QuoteMeta(harvestUserVarsSQL)).
+		WillReturnRows(sqlmock.NewRows([]string{"VARIABLE_NAME", "VARIABLE_VALUE"}))
+	mock.ExpectCommit()
+	mock.ExpectExec(regexp.QuoteMeta(clearKnownResponseVarsSQL)).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+
+	res, _, err := plugin.TableCreate("u", "users", data, nil)
+	if err != nil {
+		t.Fatalf("TableCreate error: %v", err)
+	}
+	if len(res) != 2 {
+		t.Fatalf("expected len 2, got %d", len(res))
+	}
+	if cap(res) != 2 {
+		t.Fatalf("expected cap 2, got %d", cap(res))
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Errorf("unmet expectations: %v", err)
